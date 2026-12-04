@@ -1,0 +1,12 @@
+/* korz-calc: &calc CALC_MODE | CALC_SEND | CALC_PASS | CALC_MS | CALC_MR | CALC_MSC | CALC_CR |
+ * CALC_CLEAR | CALC_ON | CALC_OFF   (needs #include <dt-bindings/korz/calc.h>) */
+/ {
+    behaviors {
+        /omit-if-no-ref/
+        calc: calc {
+            compatible = "korz,behavior-calc";
+            #binding-cells = <1>;
+            display-name = "Calculator";
+        };
+    };
+};

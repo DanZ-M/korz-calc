@@ -1,0 +1,5 @@
+description: korz-calc commands (calculator mode, send result, memory, caliper pass-through)
+
+compatible: "korz,behavior-calc"
+
+include: one_param.yaml

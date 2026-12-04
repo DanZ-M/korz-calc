@@ -1,0 +1,21 @@
+config KORZ_CALC
+	bool "korz calc: a calculator on the keyboard, fed by keys and caliper readings"
+	depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+	help
+	  &calc CALC_MODE switches calculator mode on/off. While it is on, digits, the decimal point,
+	  + - * / = Enter, Backspace and Escape go to the calculator instead of the computer, and
+	  (with korz-caliper) each caliper reading enters as a number. &calc CALC_SEND types the
+	  result into the computer. Settings: config/calc_config.h. Display: korz-epaper.
+
+if KORZ_CALC
+
+config KORZ_CALC_BEHAVIOR
+	bool "&calc behavior"
+	default y
+	depends on DT_HAS_KORZ_BEHAVIOR_CALC_ENABLED
+
+module = KORZ_CALC
+module-str = korz calc
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # KORZ_CALC
