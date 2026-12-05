@@ -64,6 +64,9 @@ LOG_MODULE_REGISTER(korz_calc, CONFIG_KORZ_CALC_LOG_LEVEL);
 #ifndef CALC_PASS_AT_START
 #define CALC_PASS_AT_START 0
 #endif
+#ifndef CALC_KEEP_STATE
+#define CALC_KEEP_STATE 1
+#endif
 #ifndef CALC_LAYER
 #define CALC_LAYER -1
 #endif
@@ -487,8 +490,11 @@ void korz_calc_command(int cmd)
 
 		if (on != c.active) {
 			c.active = on;
-			clear_all();
-			LOG_INF("calc: mode %s", on ? "on" : "off");
+			if (!CALC_KEEP_STATE) {
+				clear_all();
+			}
+			LOG_INF("calc: mode %s%s", on ? "on" : "off",
+				CALC_KEEP_STATE ? " (calculation kept)" : "");
 		}
 		break;
 	}

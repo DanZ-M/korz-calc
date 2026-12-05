@@ -27,6 +27,14 @@
 /* ---- caliper ---- */
 #define CALC_PASS_AT_START    0    /* 1: readings go to the computer until CALC_PASS is pressed */
 
+/* ---- memory of the calculation ---- */
+#define CALC_KEEP_STATE       1    /* 1: turning calculator mode off (CALC_MODE, leaving the layer)
+                                      and on again keeps the calculation in progress: the number
+                                      being typed, the pending operator and the line above it, the
+                                      last result. 0: every switch starts from a clean calculator.
+                                      Pressing CALC_CLEAR twice always clears. M and C are kept
+                                      either way. Power off or reset clears everything.           */
+
 /* ---- following a layer ---- */
 #define CALC_LAYER            1    /* the layer the calculator keys live on (your NUMB layer),
                                       counted from 0 like in the keymap; -1 = not tied to a layer */

@@ -17,7 +17,7 @@ The `&calc` behavior covers the rest:
 
 | binding | does |
 |---|---|
-| `&calc CALC_MODE` | calculator mode on/off (`CALC_ON`, `CALC_OFF` also exist) |
+| `&calc CALC_MODE` | calculator mode on/off (`CALC_ON`, `CALC_OFF` also exist); the calculation in progress is kept across off/on (`CALC_KEEP_STATE`, default 1) |
 | `&calc CALC_SEND` | finish the calculation, type the result + Tab into the computer |
 | `&calc CALC_PASS` | caliper readings: to the computer as usual / into the calculator |
 | `&calc CALC_MS` | M = the number shown |
