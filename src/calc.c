@@ -15,6 +15,8 @@
 
 #include <zmk/event_manager.h>
 #include <zmk/events/keycode_state_changed.h>
+#include <zmk/events/layer_state_changed.h>
+#include <zmk/keymap.h>
 #include <zmk/hid.h>
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/hid_usage.h>
@@ -61,6 +63,15 @@ LOG_MODULE_REGISTER(korz_calc, CONFIG_KORZ_CALC_LOG_LEVEL);
 #endif
 #ifndef CALC_PASS_AT_START
 #define CALC_PASS_AT_START 0
+#endif
+#ifndef CALC_LAYER
+#define CALC_LAYER -1
+#endif
+#ifndef CALC_OFF_WITH_LAYER
+#define CALC_OFF_WITH_LAYER 1
+#endif
+#ifndef CALC_ON_WITH_LAYER
+#define CALC_ON_WITH_LAYER 0
 #endif
 
 #if CALC_DECIMALS < 0 || CALC_DECIMALS > 6
@@ -632,6 +643,35 @@ static int on_keycode(const zmk_event_t *eh)
 
 ZMK_LISTENER(korz_calc, on_keycode);
 ZMK_SUBSCRIPTION(korz_calc, zmk_keycode_state_changed);
+
+/* ---------------------------------------------------------------------------------------------
+ * Following a layer (CALC_LAYER, CALC_OFF_WITH_LAYER, CALC_ON_WITH_LAYER)
+ * ------------------------------------------------------------------------------------------- */
+
+#if CALC_LAYER >= 0 && (CALC_OFF_WITH_LAYER || CALC_ON_WITH_LAYER)
+static bool layer_was_on;
+
+static int on_layer(const zmk_event_t *eh)
+{
+	bool on = zmk_keymap_layer_active(zmk_keymap_layer_index_to_id(CALC_LAYER));
+
+	if (on == layer_was_on) {
+		return ZMK_EV_EVENT_BUBBLE;
+	}
+	layer_was_on = on;
+	if (!on && CALC_OFF_WITH_LAYER && c.active) {
+		LOG_INF("calc: layer %d left, mode off", CALC_LAYER);
+		korz_calc_command(CALC_OFF);
+	} else if (on && CALC_ON_WITH_LAYER && !c.active) {
+		LOG_INF("calc: layer %d entered, mode on", CALC_LAYER);
+		korz_calc_command(CALC_ON);
+	}
+	return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(korz_calc_layer, on_layer);
+ZMK_SUBSCRIPTION(korz_calc_layer, zmk_layer_state_changed);
+#endif
 
 /* ---------------------------------------------------------------------------------------------
  * State for displays

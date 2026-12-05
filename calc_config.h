@@ -26,3 +26,10 @@
 
 /* ---- caliper ---- */
 #define CALC_PASS_AT_START    0    /* 1: readings go to the computer until CALC_PASS is pressed */
+
+/* ---- following a layer ---- */
+#define CALC_LAYER            1    /* the layer the calculator keys live on (your NUMB layer),
+                                      counted from 0 like in the keymap; -1 = not tied to a layer */
+#define CALC_OFF_WITH_LAYER   1    /* 1: leaving CALC_LAYER (toggle off, layer timeout ...)
+                                      switches calculator mode off too                         */
+#define CALC_ON_WITH_LAYER    0    /* 1: entering CALC_LAYER switches calculator mode on       */

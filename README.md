@@ -26,6 +26,10 @@ The `&calc` behavior covers the rest:
 | `&calc CALC_CR` | the last caliper reading becomes the number being typed |
 | `&calc CALC_CLEAR` | same as Escape |
 
+Calculator mode can follow your number layer (`CALC_LAYER` in `calc_config.h`): by default it
+switches off when that layer goes off (toggled off, or your layer timeout returns to QWERTY).
+With `CALC_ON_WITH_LAYER 1` it also switches on when the layer comes on.
+
 It works left to right like a pocket calculator: `2 + 3 * 4 =` gives 20. A minus right after an
 operator starts a negative number: `5 * -2`.
 
