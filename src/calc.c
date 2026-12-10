@@ -1,10 +1,12 @@
 /*
- * korz-calc: a pocket calculator inside the keyboard.
+ * korz-calc: a scientific calculator inside the keyboard.
  *
- *  - engine: left to right, like a pocket calculator (acc <op> entry), memory M, caliper C
+ *  - core (calc_core.c, plain C): the edit line with a cursor, the evaluator (operator precedence,
+ *    brackets, functions), the history of the last results and the unit converters
  *  - keys: while calculator mode is on, a keycode listener (linked before ZMK's HID listener)
- *    takes digits, . + - * / = Enter Backspace Escape; other keys reach the computer as usual
- *  - caliper: with korz-caliper, readings arrive as whole numbers (korz_caliper_set_reading_handler)
+ *    takes digits, . + - * / ( ) ^ % = Enter Backspace Escape; other keys reach the computer
+ *  - &calc commands: cursor, history, functions, converters, memory (dt-bindings/korz/calc.h)
+ *  - caliper: with korz-caliper, readings arrive as numbers (korz_caliper_set_reading_handler)
  *  - send: the result is typed as normal key events, then CALC_SEND_SUFFIX
  *  - display: korz_calc_changed + korz_calc_get_view() (korz-epaper draws it)
  */
@@ -25,6 +27,7 @@
 
 #include <korz/calc.h>
 #include <dt-bindings/korz/calc.h>
+#include "calc_core.h" /* also reads config/calc_config.h and fills in the defaults */
 
 #if IS_ENABLED(CONFIG_KORZ_CALIPER)
 #include <korz/caliper.h>
@@ -32,352 +35,51 @@
 
 LOG_MODULE_REGISTER(korz_calc, CONFIG_KORZ_CALC_LOG_LEVEL);
 
-/* ---- settings (config/calc_config.h) ---- */
-
-#define CALC_NONE 0
-
-#if __has_include("calc_config.h")
-#include "calc_config.h"
-#endif
-
-#ifndef CALC_SEND_SUFFIX
-#define CALC_SEND_SUFFIX TAB
-#endif
-#ifndef CALC_DECIMALS
-#define CALC_DECIMALS 3
-#endif
-#ifndef CALC_TRIM_ZEROS
-#define CALC_TRIM_ZEROS 1
-#endif
-#ifndef CALC_DECIMAL_KEY
-#define CALC_DECIMAL_KEY DOT
-#endif
-#ifndef CALC_KEY_MS
-#define CALC_KEY_MS 10
-#endif
-#ifndef CALC_CLEAR_AFTER_SEND
-#define CALC_CLEAR_AFTER_SEND 1
-#endif
-#ifndef CALC_EXIT_AFTER_SEND
-#define CALC_EXIT_AFTER_SEND 0
-#endif
-#ifndef CALC_PASS_AT_START
-#define CALC_PASS_AT_START 0
-#endif
-#ifndef CALC_KEEP_STATE
-#define CALC_KEEP_STATE 1
-#endif
-#ifndef CALC_LAYER
-#define CALC_LAYER -1
-#endif
-#ifndef CALC_OFF_WITH_LAYER
-#define CALC_OFF_WITH_LAYER 1
-#endif
-#ifndef CALC_ON_WITH_LAYER
-#define CALC_ON_WITH_LAYER 0
-#endif
-
-#if CALC_DECIMALS < 0 || CALC_DECIMALS > 6
-#error "calc_config.h: CALC_DECIMALS must be 0..6"
-#endif
-
 ZMK_EVENT_IMPL(korz_calc_changed);
 
 /* ---------------------------------------------------------------------------------------------
- * Numbers <-> text (no printf floating point needed)
- * ------------------------------------------------------------------------------------------- */
-
-#define MAX_ABS 1e12 /* beyond this the display (and the typing) would not fit */
-
-static double parse(const char *s)
-{
-	double v = 0, scale = 1;
-	bool neg = false, frac = false;
-
-	if (*s == '-') {
-		neg = true;
-		s++;
-	}
-	for (; *s; s++) {
-		if (*s == '.') {
-			frac = true;
-		} else if (*s >= '0' && *s <= '9') {
-			if (frac) {
-				scale /= 10;
-				v += (*s - '0') * scale;
-			} else {
-				v = v * 10 + (*s - '0');
-			}
-		}
-	}
-	return neg ? -v : v;
-}
-
-/* v rounded to CALC_DECIMALS; returns false if it does not fit */
-static bool format(double v, char *out, size_t size)
-{
-	int64_t p = 1;
-
-	for (int i = 0; i < CALC_DECIMALS; i++) {
-		p *= 10;
-	}
-	if (v != v || v > MAX_ABS || v < -MAX_ABS) {
-		return false; /* NaN or too big */
-	}
-	bool neg = v < 0;
-	int64_t scaled = (int64_t)((neg ? -v : v) * (double)p + 0.5);
-	int64_t ip = scaled / p, fp = scaled % p;
-	char buf[32];
-	int n = 0;
-
-	if (neg && scaled != 0) {
-		buf[n++] = '-';
-	}
-	char tmp[20];
-	int t = 0;
-
-	do {
-		tmp[t++] = '0' + (ip % 10);
-		ip /= 10;
-	} while (ip > 0);
-	while (t > 0) {
-		buf[n++] = tmp[--t];
-	}
-	if (CALC_DECIMALS > 0) {
-		buf[n++] = '.';
-		for (int i = CALC_DECIMALS - 1; i >= 0; i--) {
-			int64_t d = fp;
-
-			for (int k = 0; k < i; k++) {
-				d /= 10;
-			}
-			buf[n++] = '0' + (d % 10);
-		}
-		if (CALC_TRIM_ZEROS) {
-			while (buf[n - 1] == '0') {
-				n--;
-			}
-			if (buf[n - 1] == '.') {
-				n--;
-			}
-		}
-	}
-	buf[n] = '\0';
-	if ((size_t)n + 1 > size) {
-		return false;
-	}
-	memcpy(out, buf, n + 1);
-	return true;
-}
-
-/* ---------------------------------------------------------------------------------------------
- * The calculator
+ * State
  * ------------------------------------------------------------------------------------------- */
 
 static K_MUTEX_DEFINE(lock);
 
+static struct calc_core core;
 static struct {
 	bool active;
 	bool pass;
-	bool error;
-	double acc;        /* left operand / last result */
-	char op;           /* pending operator, 0 = none */
-	char entry[16];    /* number being typed */
-	bool typing;       /* entry holds a number */
-	bool result;       /* acc is a finished result (after = ) */
-	char expr[48];
 	bool has_mem, has_cal;
-	double mem, cal;
+	double mem;
 	char cal_text[16];
+	bool init;
 } c = {.pass = CALC_PASS_AT_START};
+
+static void ensure_init(void)
+{
+	if (!c.init) {
+		cc_init(&core);
+		c.init = true;
+	}
+}
 
 static void changed(void)
 {
 	raise_korz_calc_changed((struct korz_calc_changed){.active = c.active});
 }
 
-static double shown_value(void)
+/* the value of the line (evaluated into the history first) or of the picked history line */
+static bool shown_value(double *v)
 {
-	return c.typing ? parse(c.entry) : c.acc;
-}
-
-static void clear_all(void)
-{
-	c.acc = 0;
-	c.op = 0;
-	c.typing = false;
-	c.result = false;
-	c.error = false;
-	c.entry[0] = '\0';
-	c.expr[0] = '\0';
-}
-
-static void set_error(void)
-{
-	clear_all();
-	c.error = true;
-}
-
-static bool apply(double a, char op, double b, double *out)
-{
-	switch (op) {
-	case '+': *out = a + b; break;
-	case '-': *out = a - b; break;
-	case '*': *out = a * b; break;
-	case '/':
-		if (b == 0) {
-			return false;
-		}
-		*out = a / b;
-		break;
-	default: *out = b; break;
+	if (core.sel < 0 && core.n > 0 && !cc_exe(&core)) {
+		return false;
 	}
-	return *out <= MAX_ABS && *out >= -MAX_ABS;
-}
-
-/* a new number starts: after a finished result with no operator, the result is dropped */
-static void start_number(void)
-{
-	if (c.error) {
-		clear_all();
-	}
-	if (c.result && c.op == 0) {
-		c.expr[0] = '\0';
-	}
-	c.result = false;
-}
-
-static void set_entry(const char *text)
-{
-	start_number();
-	strncpy(c.entry, text, sizeof(c.entry) - 1);
-	c.entry[sizeof(c.entry) - 1] = '\0';
-	c.typing = true;
-}
-
-static void set_entry_value(double v)
-{
-	char s[20];
-
-	if (format(v, s, sizeof(s))) {
-		set_entry(s);
-	}
-}
-
-static void key_digit(char d)
-{
-	start_number();
-	if (!c.typing) {
-		c.entry[0] = '\0';
-		c.typing = true;
-	}
-	size_t n = strlen(c.entry);
-
-	if (n >= 12) {
-		return;
-	}
-	if (d == '.') {
-		if (strchr(c.entry, '.')) {
-			return;
-		}
-		if (n == 0) {
-			c.entry[n++] = '0';
-		}
-	} else if (n == 1 && c.entry[0] == '0') {
-		n = 0; /* no leading zeros */
-	}
-	c.entry[n++] = d;
-	c.entry[n] = '\0';
-}
-
-static void key_op(char op)
-{
-	char a[20];
-
-	if (c.error) {
-		return;
-	}
-	if (c.typing) {
-		double v = parse(c.entry);
-
-		if (c.op) {
-			if (!apply(c.acc, c.op, v, &c.acc)) {
-				set_error();
-				return;
-			}
-		} else {
-			c.acc = v;
-		}
-		c.typing = false;
-	}
-	/* with nothing typed, the operator works on the last result (or 0) */
-	c.op = op;
-	c.result = false;
-	if (format(c.acc, a, sizeof(a))) {
-		snprintf(c.expr, sizeof(c.expr), "%s %c", a, op);
-	}
-}
-
-static void key_equals(void)
-{
-	char a[20], b[20];
-
-	if (c.error || c.op == 0) {
-		if (c.typing) { /* "25.4 =" : the number becomes the result */
-			c.acc = parse(c.entry);
-			c.typing = false;
-			c.result = true;
-		}
-		return;
-	}
-	double v = c.typing ? parse(c.entry) : c.acc;
-
-	format(c.acc, a, sizeof(a));
-	format(v, b, sizeof(b));
-	if (!apply(c.acc, c.op, v, &c.acc)) {
-		set_error();
-		return;
-	}
-	snprintf(c.expr, sizeof(c.expr), "%s %c %s =", a, c.op, b);
-	c.op = 0;
-	c.typing = false;
-	c.result = true;
-}
-
-static void key_backspace(void)
-{
-	if (c.error) {
-		clear_all();
-		return;
-	}
-	if (c.typing) {
-		size_t n = strlen(c.entry);
-
-		if (n > 0) {
-			c.entry[n - 1] = '\0';
-		}
-		if (n <= 1 || strcmp(c.entry, "-") == 0) {
-			c.typing = false;
-			c.entry[0] = '\0';
-		}
-	}
-}
-
-static void key_clear(void)
-{
-	if (c.typing && !c.error) {
-		c.typing = false; /* clear entry */
-		c.entry[0] = '\0';
-	} else {
-		clear_all(); /* clear all; M and C stay */
-	}
+	return cc_value(&core, v);
 }
 
 /* ---------------------------------------------------------------------------------------------
  * Typing the result into the computer
  * ------------------------------------------------------------------------------------------- */
 
-static uint32_t send_keys[24];
+static uint32_t send_keys[28];
 static uint8_t send_n, send_i;
 static bool send_down;
 static bool sending; /* our own key events must not be taken by our listener */
@@ -418,6 +120,8 @@ static bool queue_text(const char *s)
 			k = CALC_DECIMAL_KEY;
 		} else if (*s == '-') {
 			k = MINUS;
+		} else if (*s == 'E') {
+			k = E;
 		}
 		if (k) {
 			send_keys[send_n++] = k;
@@ -432,21 +136,19 @@ static bool queue_text(const char *s)
 
 static void cmd_send(void)
 {
-	char s[20];
+	char s[24];
+	double v;
 
 	if (send_n != 0) {
 		return; /* still typing the previous one */
 	}
-	if (c.op && c.typing) {
-		key_equals();
-	}
-	if (c.error || !format(shown_value(), s, sizeof(s))) {
+	if (!shown_value(&v) || !cc_format(v, s, sizeof(s))) {
 		return;
 	}
 	LOG_INF("calc: send %s", s);
 	queue_text(s);
 	if (CALC_CLEAR_AFTER_SEND) {
-		clear_all();
+		core.n = core.cur = 0;
 	}
 }
 
@@ -458,10 +160,11 @@ static void cmd_send(void)
 static void on_reading(const char *text)
 {
 	k_mutex_lock(&lock, K_FOREVER);
-	c.cal = parse(text);
+	ensure_init();
 	c.has_cal = true;
 	strncpy(c.cal_text, text, sizeof(c.cal_text) - 1);
-	set_entry(text);
+	c.cal_text[sizeof(c.cal_text) - 1] = '\0';
+	cc_put_number(&core, text);
 	LOG_INF("calc: caliper %s", text);
 	k_mutex_unlock(&lock);
 	changed();
@@ -479,9 +182,60 @@ static void update_caliper_route(void) {}
  * Commands (&calc)
  * ------------------------------------------------------------------------------------------- */
 
+/* the 2nd key turns the next function key into its inverse */
+static uint8_t second_of(uint8_t t)
+{
+	switch (t) {
+	case CT_SIN: return CT_ASIN;
+	case CT_COS: return CT_ACOS;
+	case CT_TAN: return CT_ATAN;
+	case CT_LN: return CT_EXPE;
+	case CT_LOG: return CT_TENX;
+	case CT_SQ: return CT_SQRT;
+	default: return t;
+	}
+}
+
+static uint8_t token_of(int cmd)
+{
+	switch (cmd) {
+	case CALC_ANS: return CT_ANS;
+	case CALC_LPAR: return '(';
+	case CALC_RPAR: return ')';
+	case CALC_SQ: return CT_SQ;
+	case CALC_SQRT: return CT_SQRT;
+	case CALC_POW: return '^';
+	case CALC_INV: return CT_INV;
+	case CALC_NEG: return CT_NEG;
+	case CALC_PI: return CT_PI;
+	case CALC_PCT: return CT_PCT;
+	case CALC_SIN: return CT_SIN;
+	case CALC_COS: return CT_COS;
+	case CALC_TAN: return CT_TAN;
+	case CALC_ASIN: return CT_ASIN;
+	case CALC_ACOS: return CT_ACOS;
+	case CALC_ATAN: return CT_ATAN;
+	case CALC_LN: return CT_LN;
+	case CALC_LOG: return CT_LOG;
+	case CALC_EXPE: return CT_EXPE;
+	case CALC_TENX: return CT_TENX;
+	case CALC_E: return CT_E;
+	case CALC_EXPN: return CT_EXPN;
+	case CALC_MOD: return CT_MOD;
+	case CALC_FACT: return CT_FACT;
+	case CALC_ABS: return CT_ABS;
+	default: return 0;
+	}
+}
+
 void korz_calc_command(int cmd)
 {
+	char s[24];
+	double v;
+	uint8_t t;
+
 	k_mutex_lock(&lock, K_FOREVER);
+	ensure_init();
 	switch (cmd) {
 	case CALC_MODE:
 	case CALC_ON:
@@ -491,23 +245,21 @@ void korz_calc_command(int cmd)
 		if (on != c.active) {
 			c.active = on;
 			if (!CALC_KEEP_STATE) {
-				clear_all();
+				cc_init(&core);
 			}
 			LOG_INF("calc: mode %s%s", on ? "on" : "off",
 				CALC_KEEP_STATE ? " (calculation kept)" : "");
 		}
-		break;
+		goto done;
 	}
 	case CALC_PASS:
 		c.pass = !c.pass;
 		LOG_INF("calc: caliper readings to the %s", c.pass ? "computer" : "calculator");
-		break;
-	default:
-		if (!c.active) {
-			k_mutex_unlock(&lock);
-			return; /* the other commands only work in calculator mode */
-		}
-		break;
+		goto done;
+	}
+	if (!c.active) {
+		k_mutex_unlock(&lock);
+		return; /* the other commands only work in calculator mode */
 	}
 
 	switch (cmd) {
@@ -518,33 +270,63 @@ void korz_calc_command(int cmd)
 		}
 		break;
 	case CALC_MS:
-		if (!c.error) {
-			c.mem = shown_value();
+		if (shown_value(&v)) {
+			c.mem = v;
 			c.has_mem = true;
 		}
 		break;
 	case CALC_MR:
-		if (c.has_mem) {
-			set_entry_value(c.mem);
+		if (c.has_mem && cc_format(c.mem, s, sizeof(s))) {
+			cc_put_number(&core, s);
 		}
 		break;
 	case CALC_MSC:
 		if (c.has_cal) {
-			c.mem = c.cal;
+			c.mem = cc_parse(c.cal_text);
 			c.has_mem = true;
 		}
 		break;
 	case CALC_CR:
 		if (c.has_cal) {
-			set_entry(c.cal_text);
+			cc_put_number(&core, c.cal_text);
 		}
 		break;
-	case CALC_CLEAR:
-		key_clear();
+	case CALC_CLEAR: cc_clear(&core); break;
+	case CALC_EXE: cc_exe(&core); break;
+	case CALC_LEFT: cc_left(&core); break;
+	case CALC_RIGHT: cc_right(&core); break;
+	case CALC_UP: cc_up(&core); break;
+	case CALC_DOWN: cc_down(&core); break;
+	case CALC_HOME: cc_home(&core); break;
+	case CALC_END: cc_end(&core); break;
+	case CALC_DEL: cc_delete(&core); break;
+	case CALC_INS: cc_toggle_insert(&core); break;
+	case CALC_DEGRAD: cc_toggle_deg(&core); break;
+	case CALC_SECOND: core.second = !core.second; break;
+	case CALC_PASTE: /* the picked result (else the last one) becomes a number in the line */
+		if (cc_value(&core, &v) && cc_format(v, s, sizeof(s))) {
+			cc_put_number(&core, s);
+		}
 		break;
+	case CALC_CONV_NEXT: cc_conv_next(&core); break;
+	case CALC_CONV_REV: cc_conv_rev(&core); break;
+	case CALC_CONV_APPLY: cc_convert(&core, -1, false); break;
 	default:
+		if (cmd >= CALC_CONV_FWD && cmd < CALC_CONV_FWD + 100) {
+			cc_convert(&core, cmd - CALC_CONV_FWD, false);
+		} else if (cmd >= CALC_CONV_BACK && cmd < CALC_CONV_BACK + 100) {
+			cc_convert(&core, cmd - CALC_CONV_BACK, true);
+		} else if ((t = token_of(cmd)) != 0) {
+			bool was2 = core.second;
+
+			cc_put(&core, was2 ? second_of(t) : t);
+		}
 		break;
 	}
+	if (cmd != CALC_SECOND && cmd != CALC_DEGRAD && cmd != CALC_INS) {
+		core.second = false;
+	}
+done:
 	update_caliper_route();
 	k_mutex_unlock(&lock);
 	changed();
@@ -556,13 +338,17 @@ void korz_calc_command(int cmd)
 
 static uint32_t taken[256 / 32]; /* usages whose press we took: their release is ours too */
 
+#define DIGIT_ID(n) (HID_USAGE_KEY_KEYBOARD_1_AND_EXCLAMATION + (n) - 1)
+
 /* the calculator meaning of a key, 0 = not a calculator key */
 static char calc_key(uint32_t id, bool shift)
 {
 	if (id >= HID_USAGE_KEY_KEYBOARD_1_AND_EXCLAMATION &&
 	    id <= HID_USAGE_KEY_KEYBOARD_0_AND_RIGHT_PARENTHESIS) {
 		if (shift) {
-			return id == HID_USAGE_KEY_KEYBOARD_8_AND_ASTERISK ? '*' : 0;
+			return id == DIGIT_ID(8) ? '*' : id == DIGIT_ID(9) ? '(' :
+			       id == DIGIT_ID(10) ? ')' : id == DIGIT_ID(6) ? '^' :
+			       id == DIGIT_ID(5) ? '%' : 0;
 		}
 		return id == HID_USAGE_KEY_KEYBOARD_0_AND_RIGHT_PARENTHESIS
 			       ? '0'
@@ -624,24 +410,15 @@ static int on_keycode(const zmk_event_t *eh)
 	taken[id / 32] |= bit;
 
 	k_mutex_lock(&lock, K_FOREVER);
+	ensure_init();
 	switch (k) {
-	case '-':
-		/* minus right after an operator starts a negative number: 5 * -2 */
-		if (!c.typing && c.op && !c.error) {
-			set_entry("-");
-			break;
-		}
-		__fallthrough;
-	case '+':
-	case '*':
-	case '/':
-		key_op(k);
-		break;
-	case '=': key_equals(); break;
-	case 'b': key_backspace(); break;
-	case 'c': key_clear(); break;
-	default: key_digit(k); break;
+	case '=': cc_exe(&core); break;
+	case 'b': cc_delete(&core); break;
+	case 'c': cc_clear(&core); break;
+	case '%': cc_put(&core, CT_PCT); break;
+	default: cc_put(&core, (uint8_t)k); break; /* digits . + - * / ^ ( ) */
 	}
+	core.second = false;
 	k_mutex_unlock(&lock);
 	changed();
 	return ZMK_EV_EVENT_HANDLED;
@@ -685,28 +462,72 @@ ZMK_SUBSCRIPTION(korz_calc_layer, zmk_layer_state_changed);
 
 bool korz_calc_is_active(void) { return c.active; }
 
+static void copy(char *to, size_t size, const char *from)
+{
+	strncpy(to, from, size - 1);
+	to[size - 1] = '\0';
+}
+
 void korz_calc_get_view(struct korz_calc_view *v)
 {
+	char s[24];
+
 	k_mutex_lock(&lock, K_FOREVER);
+	ensure_init();
 	memset(v, 0, sizeof(*v));
 	v->active = c.active;
 	v->pass = c.pass;
-	v->error = c.error;
+	v->error = core.err != 0;
 	v->has_mem = c.has_mem;
 	v->has_cal = c.has_cal;
-	strncpy(v->expr, c.expr, sizeof(v->expr) - 1);
-	if (c.error) {
-		strcpy(v->value, "Error");
-	} else if (c.typing) {
-		strncpy(v->value, c.entry, sizeof(v->value) - 1);
-	} else if (!format(c.acc, v->value, sizeof(v->value))) {
-		strcpy(v->value, "Error");
+	v->insert = core.insert;
+	v->deg = core.deg;
+	v->second = core.second;
+	v->hist_n = core.hn;
+	v->sel = core.sel;
+	v->err = core.err;
+	cc_expand(core.tok, core.n, core.cur, v->line, sizeof(v->line), &v->cursor_col);
+	cc_conv_label(&core, -1, false, v->conv, sizeof(v->conv));
+	/* the old two-line panel: the line above (last calculation) and the value */
+	if (core.hn > 0) {
+		char e[40];
+
+		cc_expand(core.hist[0].tok, core.hist[0].n, -1, e, sizeof(e), NULL);
+		snprintf(v->expr, sizeof(v->expr), "%s =", e);
 	}
-	if (c.has_mem) {
-		format(c.mem, v->mem, sizeof(v->mem));
+	if (core.err) {
+		copy(v->value, sizeof(v->value), core.err == CALC_ERR_MATH ? "Math ERROR" : "Syntax ERROR");
+	} else if (core.sel >= 0) {
+		cc_format(core.hist[core.sel].value, v->value, sizeof(v->value));
+	} else if (core.n > 0) {
+		size_t len = strlen(v->line);
+
+		copy(v->value, sizeof(v->value), len > sizeof(v->value) - 1 ? v->line + len - (sizeof(v->value) - 1) : v->line);
+	} else if (core.has_ans) {
+		cc_format(core.ans, v->value, sizeof(v->value));
+	} else {
+		copy(v->value, sizeof(v->value), "0");
+	}
+	if (c.has_mem && cc_format(c.mem, s, sizeof(s))) {
+		copy(v->mem, sizeof(v->mem), s);
 	}
 	if (c.has_cal) {
-		strncpy(v->cal, c.cal_text, sizeof(v->cal) - 1);
+		copy(v->cal, sizeof(v->cal), c.cal_text);
 	}
 	k_mutex_unlock(&lock);
+}
+
+/* history line i (0 = newest): the expression and its result as text */
+bool korz_calc_get_hist(int i, char *expr, size_t expr_size, char *value, size_t value_size)
+{
+	bool ok = false;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	ensure_init();
+	if (i >= 0 && i < core.hn) {
+		cc_expand(core.hist[i].tok, core.hist[i].n, -1, expr, expr_size, NULL);
+		ok = cc_format(core.hist[i].value, value, value_size);
+	}
+	k_mutex_unlock(&lock);
+	return ok;
 }
