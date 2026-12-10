@@ -8,38 +8,51 @@ shows it on the e-paper in place of the layer sphere.
 ## Keys
 
 While calculator mode is on, these keys go to the calculator and not to the computer:
-digits, `.` (or `,`), `+ - * /`, `=` / Enter, Backspace (delete a digit), and Escape / Delete
-(first press clears the number, second press clears everything). Top-row and keypad keys both
-work. Every other key (arrows, Tab, letters, ...) still reaches the computer, so you can move
-between Excel cells while calculating.
+digits, `.` (or `,`), `+ - * /`, `Shift+9` `Shift+0` (brackets), `Shift+6` (`^`), `Shift+5` (`%`),
+`=` / Enter, Backspace (delete before the cursor) and Escape / Delete (empties the line; again on an
+empty line: empties the history). Every other key (arrows, Tab, letters, ...) still reaches the
+computer, so you can move between Excel cells while calculating. The calculator's own cursor and
+history keys are `&calc` commands, put on a layer of your choice.
 
-The `&calc` behavior covers the rest:
+It follows the usual order of operations: `2 + 3 * 4 =` gives 14. Brackets, `2pi` and `3(4+1)` work.
+A `+ - * / ^` typed on an empty line starts with the last result (`Ans`).
 
-| binding | does |
+### &calc commands (dt-bindings/korz/calc.h)
+
+| group | commands |
 |---|---|
-| `&calc CALC_MODE` | calculator mode on/off (`CALC_ON`, `CALC_OFF` also exist); the calculation in progress is kept across off/on (`CALC_KEEP_STATE`, default 1) |
-| `&calc CALC_SEND` | finish the calculation, type the result + Tab into the computer |
-| `&calc CALC_PASS` | caliper readings: to the computer as usual / into the calculator |
-| `&calc CALC_MS` | M = the number shown |
-| `&calc CALC_MR` | M becomes the number being typed |
-| `&calc CALC_MSC` | M = the last caliper reading |
-| `&calc CALC_CR` | the last caliper reading becomes the number being typed |
-| `&calc CALC_CLEAR` | same as Escape |
+| mode / caliper | `CALC_MODE` `CALC_ON` `CALC_OFF` `CALC_PASS` `CALC_CR` `CALC_MSC` |
+| result | `CALC_EXE` `CALC_SEND` `CALC_CLEAR` `CALC_MS` `CALC_MR` |
+| cursor and editing | `CALC_LEFT` `CALC_RIGHT` `CALC_HOME` `CALC_END` `CALC_DEL` `CALC_INS` |
+| history | `CALC_UP` `CALC_DOWN` (pick a line), `CALC_EXE` on a picked line (edit its expression), `CALC_PASTE` (its result into the line), `CALC_SEND` (type its result), `CALC_ANS` |
+| basics (always built in) | `CALC_LPAR` `CALC_RPAR` `CALC_POW` `CALC_SQ` `CALC_SQRT` `CALC_INV` `CALC_NEG` `CALC_PI` `CALC_PCT` |
+| `CALC_FN_TRIG` | `CALC_SIN` `CALC_COS` `CALC_TAN` `CALC_ASIN` `CALC_ACOS` `CALC_ATAN` `CALC_DEGRAD` |
+| `CALC_FN_LOG` | `CALC_LN` `CALC_LOG` `CALC_EXPE` `CALC_TENX` `CALC_E` |
+| `CALC_FN_EXTRA` | `CALC_EXPN` `CALC_MOD` `CALC_FACT` `CALC_ABS` |
+| 2nd | `CALC_SECOND`: the next function key is its inverse (sin to asin, ln to e^x, x^2 to sqrt) |
+| converters | `CALC_CONV(n)` / `CALC_CONVR(n)` (pair n, either way), `CALC_CONV_NEXT` `CALC_CONV_REV` `CALC_CONV_APPLY` |
 
-Calculator mode can follow your number layer (`CALC_LAYER` in `calc_config.h`): by default it
-switches off when that layer goes off (toggled off, or your layer timeout returns to QWERTY).
-With `CALC_ON_WITH_LAYER 1` it also switches on when the layer comes on.
+A function whose switch is 0 in `calc_config.h` does nothing and is not built into the firmware.
 
-It works left to right like a pocket calculator: `2 + 3 * 4 =` gives 20. A minus right after an
-operator starts a negative number: `5 * -2`.
+### Converters
+
+The pairs are the lines of `CALC_CONVERSIONS` in `calc_config.h` (in/mm, ft/m, cm3/L, kg/lb, C/F,
+bar/psi by default; edit, add or reorder freely). `&calc CALC_CONV(0)` converts with the first
+line (in to mm); the value is the picked history result, else the line (evaluated), else the last
+result. The converted number replaces the line, so you can go on calculating with it.
 
 ### Example: face to bore centre
 
 1. `CALC_MODE`, then measure the bore: `25.43` appears.
-2. `/ 2 =` gives `12.715`. Press `CALC_MS` to store it in M.
+2. Type `/ 2 =` and the result is `12.715`. `CALC_MS` stores it in M.
 3. Measure from the face to the near side of the bore: `8.30` appears.
 4. `+`, then `CALC_MR`, then `=` gives `21.015`.
 5. `CALC_SEND` types `21.015` and Tab into Excel.
+
+## Tests
+
+`sh tests/run.sh` builds the calculator core for the computer and runs it (editing, precedence,
+history, converters, functions).
 
 ## Wiring it in (dongle)
 
@@ -51,7 +64,7 @@ operator starts a negative number: `5 * -2`.
 
 ## How it works
 
-`src/calc.c` is added to ZMK's app target, like korz-keys, so its keycode listener runs before
+`src/calc_core.c` is the calculator itself (plain C, tested on the computer); `src/calc.c` is added to ZMK's app target, like korz-keys, so its keycode listener runs before
 ZMK's HID listener and can keep calculator keys away from the computer. Caliper readings come
 through `korz_caliper_set_reading_handler()`: while calculator mode is on (and pass is off),
 korz-caliper collects a reading's characters until the caliper's Enter and hands over the text.
