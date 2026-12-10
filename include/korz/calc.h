@@ -2,6 +2,8 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <zmk/event_manager.h>
 
 /* raised whenever anything the display shows changes */
@@ -21,9 +23,21 @@ struct korz_calc_view {
 	char value[20]; /* the number being typed, or the result */
 	char mem[16];   /* M */
 	char cal[16];   /* last caliper reading */
+	/* the editor (what a full-screen display draws) */
+	char line[96];  /* the line being edited, as text */
+	int cursor_col; /* character column of the cursor in line */
+	bool insert;    /* false = overwrite */
+	bool deg;       /* sin cos tan in degrees (false = radians) */
+	bool second;    /* the 2nd key is waiting */
+	uint8_t err;    /* 0, 1 = syntax error, 2 = math error */
+	int hist_n;     /* history lines kept, newest = 0 */
+	int sel;        /* history line picked with up/down, -1 = none */
+	char conv[12];  /* the converter pair picked, e.g. "in>mm" */
 };
 
 void korz_calc_get_view(struct korz_calc_view *view);
+/* history line i (0 = newest): the expression and its result as text; false = no such line */
+bool korz_calc_get_hist(int i, char *expr, size_t expr_size, char *value, size_t value_size);
 bool korz_calc_is_active(void);
 
 /* commands (also &calc parameters, see dt-bindings/korz/calc.h) */
