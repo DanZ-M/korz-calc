@@ -57,11 +57,11 @@
 #define CALC_SECOND 46 /* 2nd: the next key is its inverse: sin->asin, cos->acos, tan->atan,
                           ln->e^x, log->10^x, x^2->sqrt */
 
-/* converters: the pairs are the lines of CALC_CONVERSIONS in calc_config.h */
-#define CALC_CONV_NEXT  47 /* pick the next pair (shown on the display) */
-#define CALC_CONV_REV   48 /* swap the direction of the picked pair: in>mm / mm>in */
-#define CALC_CONV_APPLY 49 /* convert the picked result / the line / the last result with it */
-#define CALC_CONV_FWD  100 /* &calc CALC_CONV(n): convert with pair n (counted from 0), from>to */
-#define CALC_CONV_BACK 200 /* &calc CALC_CONVR(n): the same pair, to>from */
-#define CALC_CONV(n)   (CALC_CONV_FWD + (n))
-#define CALC_CONVR(n)  (CALC_CONV_BACK + (n))
+/* unit converter window: groups and units are CALC_UNITS in calc_config.h */
+#define CALC_CONV_OPEN 47 /* open the window (the line, the picked result or the last result is the
+                             starting value); pressed again it closes without taking anything.
+                             Inside it: UP/DOWN move between the group, the two values and the two
+                             units, LEFT/RIGHT change the group or the unit, digits . and NEG type
+                             into the focused line, DEL/CLEAR edit it, EXE puts the number into the
+                             calculator line, SEND types it into the computer. */
+#define CALC_CONV_SWAP 48 /* swap the two lines (units and numbers) */

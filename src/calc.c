@@ -27,6 +27,7 @@
 
 #include <korz/calc.h>
 #include <dt-bindings/korz/calc.h>
+#include "calc_conv.h"
 #include "calc_core.h" /* also reads config/calc_config.h and fills in the defaults */
 
 #if IS_ENABLED(CONFIG_KORZ_CALIPER)
@@ -44,6 +45,7 @@ ZMK_EVENT_IMPL(korz_calc_changed);
 static K_MUTEX_DEFINE(lock);
 
 static struct calc_core core;
+static struct calc_conv cv; /* the converter window */
 static struct {
 	bool active;
 	bool pass;
@@ -228,6 +230,41 @@ static uint8_t token_of(int cmd)
 	}
 }
 
+/* the converter window takes the keys while it is open; true = the command was used */
+static bool conv_command(int cmd)
+{
+	int l;
+
+	switch (cmd) {
+	case CALC_LEFT: cv_left(&cv); break;
+	case CALC_RIGHT: cv_right(&cv); break;
+	case CALC_UP: cv_up(&cv); break;
+	case CALC_DOWN: cv_down(&cv); break;
+	case CALC_DEL: cv_delete(&cv); break;
+	case CALC_CLEAR: cv_clear(&cv); break;
+	case CALC_NEG: cv_neg(&cv); break;
+	case CALC_CONV_SWAP: cv_swap(&cv); break;
+	case CALC_CONV_OPEN: cv_close(&cv); break;
+	case CALC_EXE: /* the number goes into the calculator line */
+		l = cv_result_line(&cv);
+		if (strcmp(cv.txt[l], "ERR") != 0) {
+			cc_put_number(&core, cv.txt[l]);
+		}
+		cv_close(&cv);
+		break;
+	case CALC_SEND:
+		if (send_n == 0 && strcmp(cv.txt[cv_result_line(&cv)], "ERR") != 0) {
+			LOG_INF("calc: send %s", cv.txt[cv_result_line(&cv)]);
+			queue_text(cv.txt[cv_result_line(&cv)]);
+		}
+		cv_close(&cv);
+		break;
+	default:
+		return false;
+	}
+	return true;
+}
+
 void korz_calc_command(int cmd)
 {
 	char s[24];
@@ -262,6 +299,12 @@ void korz_calc_command(int cmd)
 		return; /* the other commands only work in calculator mode */
 	}
 
+	if (cv.open && conv_command(cmd)) {
+		goto done;
+	}
+	if (cv.open && cmd != CALC_CONV_OPEN) {
+		goto done; /* nothing else works while the window is open */
+	}
 	switch (cmd) {
 	case CALC_SEND:
 		cmd_send();
@@ -308,15 +351,17 @@ void korz_calc_command(int cmd)
 			cc_put_number(&core, s);
 		}
 		break;
-	case CALC_CONV_NEXT: cc_conv_next(&core); break;
-	case CALC_CONV_REV: cc_conv_rev(&core); break;
-	case CALC_CONV_APPLY: cc_convert(&core, -1, false); break;
+	case CALC_CONV_OPEN:
+		cc_current(&core, &v); /* the line, the picked result or the last result */
+		{
+			bool has = core.err == 0 && (core.sel >= 0 || core.n > 0 || core.has_ans);
+
+			core.err = 0;
+			cv_open(&cv, has, v);
+		}
+		break;
 	default:
-		if (cmd >= CALC_CONV_FWD && cmd < CALC_CONV_FWD + 100) {
-			cc_convert(&core, cmd - CALC_CONV_FWD, false);
-		} else if (cmd >= CALC_CONV_BACK && cmd < CALC_CONV_BACK + 100) {
-			cc_convert(&core, cmd - CALC_CONV_BACK, true);
-		} else if ((t = token_of(cmd)) != 0) {
+		if ((t = token_of(cmd)) != 0) {
 			bool was2 = core.second;
 
 			cc_put(&core, was2 ? second_of(t) : t);
@@ -411,6 +456,22 @@ static int on_keycode(const zmk_event_t *eh)
 
 	k_mutex_lock(&lock, K_FOREVER);
 	ensure_init();
+	if (cv.open) { /* the converter window: numbers, delete, clear, enter */
+		switch (k) {
+		case '=': conv_command(CALC_EXE); break;
+		case 'b': cv_delete(&cv); break;
+		case 'c': cv_clear(&cv); break;
+		case '-': cv_neg(&cv); break;
+		default:
+			if ((k >= '0' && k <= '9') || k == '.') {
+				cv_digit(&cv, k);
+			}
+			break; /* + * / ( ) ^ % do nothing here */
+		}
+		k_mutex_unlock(&lock);
+		changed();
+		return ZMK_EV_EVENT_HANDLED;
+	}
 	switch (k) {
 	case '=': cc_exe(&core); break;
 	case 'b': cc_delete(&core); break;
@@ -487,7 +548,17 @@ void korz_calc_get_view(struct korz_calc_view *v)
 	v->sel = core.sel;
 	v->err = core.err;
 	cc_expand(core.tok, core.n, core.cur, v->line, sizeof(v->line), &v->cursor_col);
-	cc_conv_label(&core, -1, false, v->conv, sizeof(v->conv));
+	v->conv_open = cv.open;
+	if (cv.open) {
+		v->conv_focus = cv.focus;
+		v->conv_group = cv.group;
+		v->conv_groups = cv_group_count();
+		copy(v->conv_group_name, sizeof(v->conv_group_name), cv_group_name(cv.group));
+		for (int i = 0; i < 2; i++) {
+			copy(v->conv_unit[i], sizeof(v->conv_unit[i]), cv_unit_name(cv.group, cv.unit[i]));
+			copy(v->conv_txt[i], sizeof(v->conv_txt[i]), cv.txt[i]);
+		}
+	}
 	/* the old two-line panel: the line above (last calculation) and the value */
 	if (core.hn > 0) {
 		char e[40];

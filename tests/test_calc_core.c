@@ -170,40 +170,6 @@ int main(void)
 	cc_format(0.0, b, sizeof(b)); CHECK(strcmp(b, "0") == 0, "zero");
 	cc_format(2.0 / 3, b, sizeof(b)); CHECK(strcmp(b, "0.667") == 0, "rounded to 3 decimals");
 
-	/* converters */
-	CHECK(cc_conv_count() >= 3, "converter table present");
-	cc_init(&C);
-	type("2"); cc_exe(&C);
-	cc_convert(&C, 0, false);
-	show(b, sizeof(b));
-	CHECK(strcmp(b, "50.8") == 0, "2 in -> 50.8 mm");
-	cc_exe(&C);
-	cc_convert(&C, 0, true);
-	show(b, sizeof(b));
-	CHECK(strcmp(b, "2") == 0, "50.8 mm -> 2 in");
-	cc_init(&C);
-	type("1500"); cc_exe(&C);
-	cc_convert(&C, 2, false);
-	show(b, sizeof(b));
-	CHECK(strcmp(b, "1.5") == 0, "1500 cm3 -> 1.5 L");
-	cc_init(&C);
-	type("100"); cc_exe(&C);
-	cc_convert(&C, 4, false);
-	show(b, sizeof(b));
-	CHECK(strcmp(b, "212") == 0, "100 C -> 212 F");
-	cc_init(&C);
-	type("3+4");                   /* a line that is not evaluated yet is converted as its value */
-	cc_convert(&C, 0, false);
-	show(b, sizeof(b));
-	CHECK(strcmp(b, "177.8") == 0, "the line is evaluated, then converted");
-	cc_init(&C);
-	CHECK(!cc_convert(&C, 0, false), "nothing to convert on a fresh calculator");
-	char lab[16];
-	cc_conv_label(&C, 0, false, lab, sizeof(lab));
-	CHECK(strcmp(lab, "in>mm") == 0, "label");
-	cc_conv_label(&C, 0, true, lab, sizeof(lab));
-	CHECK(strcmp(lab, "mm>in") == 0, "reverse label");
-
 #if CALC_FN_TRIG
 	fx(CT_SIN, "30", "0.5");
 	fx(CT_COS, "60", "0.5");

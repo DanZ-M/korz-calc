@@ -30,16 +30,28 @@ A `+ - * / ^` typed on an empty line starts with the last result (`Ans`).
 | `CALC_FN_LOG` | `CALC_LN` `CALC_LOG` `CALC_EXPE` `CALC_TENX` `CALC_E` |
 | `CALC_FN_EXTRA` | `CALC_EXPN` `CALC_MOD` `CALC_FACT` `CALC_ABS` |
 | 2nd | `CALC_SECOND`: the next function key is its inverse (sin to asin, ln to e^x, x^2 to sqrt) |
-| converters | `CALC_CONV(n)` / `CALC_CONVR(n)` (pair n, either way), `CALC_CONV_NEXT` `CALC_CONV_REV` `CALC_CONV_APPLY` |
+| converter window | `CALC_CONV_OPEN` (open / close), `CALC_CONV_SWAP` |
 
 A function whose switch is 0 in `calc_config.h` does nothing and is not built into the firmware.
 
-### Converters
+### Converter window
 
-The pairs are the lines of `CALC_CONVERSIONS` in `calc_config.h` (in/mm, ft/m, cm3/L, kg/lb, C/F,
-bar/psi by default; edit, add or reorder freely). `&calc CALC_CONV(0)` converts with the first
-line (in to mm); the value is the picked history result, else the line (evaluated), else the last
-result. The converted number replaces the line, so you can go on calculating with it.
+`&calc CALC_CONV_OPEN` opens a full-screen converter. The starting value is the picked history
+result, else the line (evaluated), else the last result. The window has a group (Length, Area,
+Volume, Mass, Force, Temperature, Pressure, Flow rate, Speed, Angle, Torque by default) and two
+lines, each with a number and a unit. Both lines are editable:
+
+- `CALC_UP` / `CALC_DOWN` move between the group, the upper number, the upper unit, the lower
+  number and the lower unit. `CALC_LEFT` / `CALC_RIGHT` change the group or the unit that has the focus.
+- Digits, `.`, `-` and `CALC_NEG` type into the line that has the focus; `CALC_DEL` / `CALC_CLEAR`
+  edit it. The other line is recomputed on every key. Changing a unit keeps the number of that
+  line and recomputes the other one; moving the focus onto a line makes it the source.
+- `CALC_EXE` puts the number of the focused line (the lower one when the group has the focus) into the
+  calculator line and closes the window, `CALC_SEND` types it into the computer, `CALC_CONV_SWAP`
+  swaps the two lines, `CALC_CONV_OPEN` again closes without taking anything.
+
+The groups and units are the lines of `CALC_UNITS` in `calc_config.h`: `CALC_UNIT("group",
+"unit", factor, offset)` with `base = value * factor + offset`. Add, remove or reorder freely.
 
 ### Example: face to bore centre
 
@@ -52,7 +64,7 @@ result. The converted number replaces the line, so you can go on calculating wit
 ## Tests
 
 `sh tests/run.sh` builds the calculator core for the computer and runs it (editing, precedence,
-history, converters, functions).
+history, functions) and of the converter window (tests/test_calc_conv.c).
 
 ## Wiring it in (dongle)
 

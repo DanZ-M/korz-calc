@@ -754,84 +754,13 @@ bool cc_value(const struct calc_core *c, double *v)
 	return false;
 }
 
-/* ---- converters ---- */
-
-struct conv {
-	const char *from, *to;
-	double factor, offset;
-};
-
-#define CALC_CONV(a, b, f, o) {a, b, f, o},
-static const struct conv convs[] = {CALC_CONVERSIONS};
-#undef CALC_CONV
-
-int cc_conv_count(void) { return (int)(sizeof(convs) / sizeof(convs[0])); }
-
-void cc_conv_label(const struct calc_core *c, int index, bool reverse, char *out, size_t size)
+bool cc_current(struct calc_core *c, double *v)
 {
-	if (index < 0) {
-		index = c->conv;
-		reverse = c->conv_rev;
-	}
-	if (index >= cc_conv_count()) {
-		out[0] = '\0';
-		return;
-	}
-	const struct conv *k = &convs[index];
-	size_t a = strlen(reverse ? k->to : k->from), b = strlen(reverse ? k->from : k->to);
+	if (c->sel < 0 && c->n > 0) {
+		int e = evaluate(c, c->tok, c->n, v);
 
-	if (a + b + 2 > size) {
-		out[0] = '\0';
-		return;
+		c->err = e;
+		return e == 0;
 	}
-	memcpy(out, reverse ? k->to : k->from, a);
-	out[a] = '>';
-	memcpy(out + a + 1, reverse ? k->from : k->to, b + 1);
-}
-
-void cc_conv_next(struct calc_core *c)
-{
-	c->err = 0;
-	c->conv = (c->conv + 1) % cc_conv_count();
-}
-
-void cc_conv_rev(struct calc_core *c)
-{
-	c->err = 0;
-	c->conv_rev = !c->conv_rev;
-}
-
-bool cc_convert(struct calc_core *c, int index, bool reverse)
-{
-	double v;
-	char s[24];
-
-	if (index < 0) {
-		index = c->conv;
-		reverse = c->conv_rev;
-	} else {
-		c->conv = index;
-		c->conv_rev = reverse;
-	}
-	if (index >= cc_conv_count()) {
-		return false;
-	}
-	if (c->sel < 0 && c->n > 0) { /* the line: evaluate it first */
-		if (evaluate(c, c->tok, c->n, &v)) {
-			c->err = CALC_ERR_SYNTAX;
-			return false;
-		}
-	} else if (!cc_value(c, &v)) {
-		return false;
-	}
-	const struct conv *k = &convs[index];
-
-	v = reverse ? (v - k->offset) / k->factor : v * k->factor + k->offset;
-	if (!isfinite(v) || !cc_format(v, s, sizeof(s))) {
-		c->err = CALC_ERR_MATH;
-		return false;
-	}
-	c->sel = -1;
-	c->n = c->cur = 0; /* the converted number replaces the line */
-	return cc_put_number(c, s);
+	return cc_value(c, v);
 }

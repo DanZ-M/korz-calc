@@ -40,8 +40,6 @@ struct calc_core {
 	struct calc_hist hist[CALC_HISTORY]; /* [0] = newest */
 	uint8_t hn;
 	int8_t sel;    /* history line picked with up/down, -1 = editing the line */
-	int8_t conv;   /* the converter pair shown/used by CONV_NEXT, 0.. */
-	bool conv_rev; /* converting to -> from */
 };
 
 void cc_init(struct calc_core *c);
@@ -61,14 +59,7 @@ void cc_toggle_insert(struct calc_core *c);
 void cc_toggle_deg(struct calc_core *c);
 bool cc_exe(struct calc_core *c);           /* evaluate the line into the history (or replay a picked line) */
 bool cc_value(const struct calc_core *c, double *v); /* the picked result, else the last result */
-
-/* converters (CALC_CONVERSIONS): the value (picked result, else the line, else the last result)
- * is converted with pair `index` and put into the line as a number. index < 0 = the selected pair. */
-int cc_conv_count(void);
-bool cc_convert(struct calc_core *c, int index, bool reverse);
-void cc_conv_next(struct calc_core *c);
-void cc_conv_rev(struct calc_core *c);
-void cc_conv_label(const struct calc_core *c, int index, bool reverse, char *out, size_t size);
+bool cc_current(struct calc_core *c, double *v);     /* the picked result, else the line evaluated (not stored), else the last result */
 
 /* text */
 int cc_expand(const uint8_t *tok, uint8_t n, int cursor, char *out, size_t size, int *col);

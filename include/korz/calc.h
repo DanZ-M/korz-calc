@@ -32,7 +32,13 @@ struct korz_calc_view {
 	uint8_t err;    /* 0, 1 = syntax error, 2 = math error */
 	int hist_n;     /* history lines kept, newest = 0 */
 	int sel;        /* history line picked with up/down, -1 = none */
-	char conv[12];  /* the converter pair picked, e.g. "in>mm" */
+	/* the converter window */
+	bool conv_open;
+	uint8_t conv_focus;    /* 0 group, 1 upper value, 2 upper unit, 3 lower value, 4 lower unit */
+	int conv_group, conv_groups; /* page x of y */
+	char conv_group_name[16];
+	char conv_unit[2][10];
+	char conv_txt[2][16];
 };
 
 void korz_calc_get_view(struct korz_calc_view *view);
