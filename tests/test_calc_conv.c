@@ -75,32 +75,67 @@ int main(void)
 	cv_digit(&V, '5');           /* the text was computed: replaced */
 	CHECK(eq(0, "5") && eq(1, "127"), "typing on the computed upper line starts anew");
 
-	/* units: changing a unit of either line recomputes the other */
+	/* units: the drop-down list of the focused unit */
 	setup("Length", "in", "mm");
 	typ("5");                      /* 5 in = 127 mm */
 	cv_down(&V);                   /* unit0 */
 	CHECK(V.focus == CVF_UNIT0, "unit focus");
-	cv_right(&V);                  /* the next unit after in is ft */
-	CHECK(!strcmp(cv_unit_name(V.group, V.unit[0]), "ft") && eq(0, "5") && eq(1, "1524"), "upper unit changes: 5 ft = 1524 mm");
+	cv_right(&V);                  /* opens the list on the current unit */
+	CHECK(V.list && !strcmp(cv_list_name(&V, V.list_i), "in"), "list opens on the current unit");
+	CHECK(cv_list_count(&V) == cv_unit_count(V.group), "list has every unit of the group");
+	CHECK(cv_list_blocked(&V, unit_of(V.group, "mm")) && !cv_list_blocked(&V, unit_of(V.group, "in")), "the unit of the other line is blocked");
+	cv_down(&V);                   /* the next one after in is ft */
+	CHECK(!strcmp(cv_list_name(&V, V.list_i), "ft"), "down moves the list");
+	CHECK(eq(0, "5") && eq(1, "127"), "nothing changes until the list is closed");
+	cv_left(&V);
+	CHECK(!V.list && !strcmp(cv_unit_name(V.group, V.unit[0]), "ft") && eq(0, "5") && eq(1, "1524"), "upper unit changes: 5 ft = 1524 mm");
 	cv_down(&V); cv_down(&V);      /* unit1 */
 	CHECK(V.focus == CVF_UNIT1 && V.src == 1, "lower unit focus takes the lower line");
-	cv_right(&V);                  /* cm */
+	cv_right(&V);                  /* mm: up goes to um, down goes to cm */
+	cv_down(&V);
+	CHECK(!strcmp(cv_list_name(&V, V.list_i), "cm"), "down in the lower list");
+	cv_left(&V);
 	CHECK(!strcmp(cv_unit_name(V.group, V.unit[1]), "cm") && eq(1, "1524") && eq(0, "50"), "lower unit changes: 1524 cm = 50 ft");
 	cv_digit(&V, '1');             /* typing on a unit row edits its value */
 	CHECK(eq(1, "1") && V.src == 1, "digit on a unit goes to its line");
 
-	/* groups */
+	/* the list skips the blocked unit and stops at the ends */
+	setup("Length", "in", "ft");
+	typ("1");
+	cv_down(&V); cv_right(&V);     /* upper unit list on "in", ft is blocked */
+	int ft = unit_of(V.group, "ft");
+	V.list_i = ft - 1;
+	cv_down(&V);
+	CHECK(V.list_i == ft + 1, "the blocked unit is skipped going down");
+	cv_up(&V);
+	CHECK(V.list_i == ft - 1, "and going up");
+	V.list_i = 0; cv_up(&V);
+	CHECK(V.list_i == 0, "no wrap at the top");
+	cv_list_cancel(&V);
+	CHECK(!V.list && !strcmp(cv_unit_name(V.group, V.unit[0]), "in"), "cancel keeps the unit");
+	cv_right(&V); cv_digit(&V, '7');
+	CHECK(eq(0, "1"), "digits are ignored while the list is open");
+	cv_list_cancel(&V);
+
+	/* groups: a list as well, a new group starts with its first two units */
 	setup("Length", "in", "mm");
 	typ("1");
 	cv_up(&V); cv_up(&V);
 	CHECK(V.focus == CVF_GROUP, "group focus");
 	cv_right(&V);
-	CHECK(V.group == (group_of("Length") + 1) % cv_group_count() && V.unit[0] == 0, "next group");
-	cv_left(&V); cv_left(&V);
-	CHECK(V.group == (group_of("Length") + cv_group_count() - 1) % cv_group_count(), "wraps");
+	CHECK(V.list && V.list_i == group_of("Length") && cv_list_count(&V) == cv_group_count(), "group list opens on the current group");
+	cv_down(&V);
+	cv_left(&V);
+	CHECK(V.group == group_of("Length") + 1 && V.unit[0] == 0 && V.unit[1] == 1, "next group");
 	cv_up(&V);
 	CHECK(V.focus == CVF_GROUP, "can't go above the group");
-	cv_clear(&V); /* the group focus edits the line last edited */
+	cv_left(&V);                   /* no list open: nothing */
+	CHECK(V.group == group_of("Length") + 1, "left does nothing without a list");
+
+	/* the last group and units are kept when the window is reopened */
+	cv_close(&V);
+	cv_open(&V, true, 10);
+	CHECK(V.group == group_of("Length") + 1 && V.unit[1] == 1 && V.open && !V.list, "reopen keeps the group and units");
 
 	/* temperature offsets */
 	setup("Temperature", "C", "F");

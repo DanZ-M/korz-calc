@@ -34,6 +34,9 @@ struct korz_calc_view {
 	int sel;        /* history line picked with up/down, -1 = none */
 	/* the converter window */
 	bool conv_open;
+	bool conv_list;        /* the drop-down list of groups or units is open */
+	int conv_list_sel;     /* its centre entry */
+	int conv_list_n;       /* entries in it */
 	uint8_t conv_focus;    /* 0 group, 1 upper value, 2 upper unit, 3 lower value, 4 lower unit */
 	int conv_group, conv_groups; /* page x of y */
 	char conv_group_name[16];
@@ -44,6 +47,8 @@ struct korz_calc_view {
 void korz_calc_get_view(struct korz_calc_view *view);
 /* history line i (0 = newest): the expression and its result as text; false = no such line */
 bool korz_calc_get_hist(int i, char *expr, size_t expr_size, char *value, size_t value_size);
+/* entry i of the open converter list: its name; blocked = the other line uses that unit */
+bool korz_calc_get_conv_item(int i, char *name, size_t size, bool *blocked);
 bool korz_calc_is_active(void);
 
 /* commands (also &calc parameters, see dt-bindings/korz/calc.h) */

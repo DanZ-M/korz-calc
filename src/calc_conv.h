@@ -16,6 +16,9 @@ enum cv_focus { CVF_GROUP, CVF_VAL0, CVF_UNIT0, CVF_VAL1, CVF_UNIT1, CVF_COUNT }
 
 struct calc_conv {
 	bool open;
+	bool inited;         /* the group and units were chosen before: reopening keeps them */
+	bool list;           /* the drop-down list of groups or units is open */
+	int8_t list_i;       /* the entry in the centre of the list */
 	uint8_t group;
 	uint8_t unit[2];     /* unit of the upper and the lower line, index inside the group */
 	uint8_t focus;       /* enum cv_focus */
@@ -39,8 +42,15 @@ void cv_delete(struct calc_conv *v);
 void cv_clear(struct calc_conv *v);           /* the focused line to 0 */
 void cv_up(struct calc_conv *v);
 void cv_down(struct calc_conv *v);
-void cv_left(struct calc_conv *v);            /* on the group or a unit: the previous one */
-void cv_right(struct calc_conv *v);
+void cv_right(struct calc_conv *v);           /* on the group or a unit: open its drop-down list */
+void cv_left(struct calc_conv *v);            /* in the list: take the centre entry and close it */
+
+/* the drop-down list of the focused group or unit */
+bool cv_list_open(const struct calc_conv *v); /* alias of v->list for readability */
+int cv_list_count(const struct calc_conv *v);
+const char *cv_list_name(const struct calc_conv *v, int i);
+bool cv_list_blocked(const struct calc_conv *v, int i); /* the unit the other line uses: shown, not selectable */
+void cv_list_cancel(struct calc_conv *v);     /* close without changing anything */
 void cv_swap(struct calc_conv *v);            /* the two lines trade places */
 
 /* the number of line 0 or 1 */

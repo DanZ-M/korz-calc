@@ -42,7 +42,7 @@ Volume, Mass, Force, Temperature, Pressure, Flow rate, Speed, Angle, Torque by d
 lines, each with a number and a unit. Both lines are editable:
 
 - `CALC_UP` / `CALC_DOWN` move between the group, the upper number, the upper unit, the lower
-  number and the lower unit. `CALC_LEFT` / `CALC_RIGHT` change the group or the unit that has the focus.
+  number and the lower unit. `CALC_RIGHT` on the group or a unit opens a drop-down list of them: `CALC_UP` / `CALC_DOWN` scroll it (the unit the other line uses is shown in bold but skipped), `CALC_LEFT` or `CALC_EXE` take the entry in the centre, `CALC_CONV_OPEN` cancels. The group and units of the last conversion are kept until power-off.
 - Digits, `.`, `-` and `CALC_NEG` type into the line that has the focus; `CALC_DEL` / `CALC_CLEAR`
   edit it. The other line is recomputed on every key. Changing a unit keeps the number of that
   line and recomputes the other one; moving the focus onto a line makes it the source.

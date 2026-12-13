@@ -60,8 +60,11 @@
 /* unit converter window: groups and units are CALC_UNITS in calc_config.h */
 #define CALC_CONV_OPEN 47 /* open the window (the line, the picked result or the last result is the
                              starting value); pressed again it closes without taking anything.
+                             The group and units of the last conversion are kept.
                              Inside it: UP/DOWN move between the group, the two values and the two
-                             units, LEFT/RIGHT change the group or the unit, digits . and NEG type
-                             into the focused line, DEL/CLEAR edit it, EXE puts the number into the
-                             calculator line, SEND types it into the computer. */
+                             units. RIGHT on the group or a unit opens its drop-down list: UP/DOWN
+                             scroll it (the unit the other line uses is shown but skipped), LEFT or
+                             EXE take the entry in the centre, CALC_CONV_OPEN cancels. Digits . and
+                             NEG type into the focused line, DEL/CLEAR edit it, EXE puts the number
+                             into the calculator line, SEND types it into the computer. */
 #define CALC_CONV_SWAP 48 /* swap the two lines (units and numbers) */

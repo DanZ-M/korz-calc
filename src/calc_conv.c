@@ -218,10 +218,20 @@ static void recompute(struct calc_conv *v)
 
 void cv_open(struct calc_conv *v, bool has, double value)
 {
+	bool keep = v->inited;
+	uint8_t g = v->group, u0 = v->unit[0], u1 = v->unit[1];
+
 	memset(v, 0, sizeof(*v));
 	v->open = true;
 	v->focus = CVF_VAL0;
-	v->unit[1] = cv_unit_count(0) > 1 ? 1 : 0;
+	v->inited = true;
+	if (keep && g < cv_group_count() && u0 < cv_unit_count(g) && u1 < cv_unit_count(g)) {
+		v->group = g; /* the group and units of the last conversion */
+		v->unit[0] = u0;
+		v->unit[1] = u1;
+	} else {
+		v->unit[1] = cv_unit_count(0) > 1 ? 1 : 0;
+	}
 	if (!has || !cv_format(value, v->txt[0], CV_TXT)) {
 		strcpy(v->txt[0], "1");
 	}
@@ -229,7 +239,7 @@ void cv_open(struct calc_conv *v, bool has, double value)
 	recompute(v);
 }
 
-void cv_close(struct calc_conv *v) { v->open = false; }
+void cv_close(struct calc_conv *v) { v->open = false; v->list = false; }
 
 /* the line a key on the focused item belongs to; the group belongs to the line last edited */
 static int line_of(const struct calc_conv *v)
@@ -243,6 +253,9 @@ static int line_of(const struct calc_conv *v)
 
 bool cv_digit(struct calc_conv *v, char ch)
 {
+	if (v->list) {
+		return false;
+	}
 	int l = line_of(v);
 	char *t = v->txt[l];
 	size_t n = strlen(t);
@@ -279,6 +292,9 @@ bool cv_digit(struct calc_conv *v, char ch)
 
 void cv_neg(struct calc_conv *v)
 {
+	if (v->list) {
+		return;
+	}
 	int l = line_of(v);
 	char *t = v->txt[l];
 
@@ -295,6 +311,9 @@ void cv_neg(struct calc_conv *v)
 
 void cv_delete(struct calc_conv *v)
 {
+	if (v->list) {
+		return;
+	}
 	int l = line_of(v);
 	char *t = v->txt[l];
 	size_t n = strlen(t);
@@ -316,6 +335,9 @@ void cv_delete(struct calc_conv *v)
 
 void cv_clear(struct calc_conv *v)
 {
+	if (v->list) {
+		return;
+	}
 	int l = line_of(v);
 
 	v->src = l;
@@ -338,45 +360,96 @@ static void focus_to(struct calc_conv *v, int f)
 	}
 }
 
+/* ---- drop-down list ---- */
+
+int cv_list_count(const struct calc_conv *v)
+{
+	return v->focus == CVF_GROUP ? cv_group_count() : cv_unit_count(v->group);
+}
+
+const char *cv_list_name(const struct calc_conv *v, int i)
+{
+	return v->focus == CVF_GROUP ? cv_group_name(i) : cv_unit_name(v->group, i);
+}
+
+bool cv_list_blocked(const struct calc_conv *v, int i)
+{
+	if (v->focus == CVF_GROUP || cv_unit_count(v->group) < 2) {
+		return false;
+	}
+	return i == v->unit[1 - line_of(v)];
+}
+
+bool cv_list_open(const struct calc_conv *v) { return v->list; }
+
+void cv_right(struct calc_conv *v)
+{
+	if (v->list || (v->focus != CVF_GROUP && v->focus != CVF_UNIT0 && v->focus != CVF_UNIT1)) {
+		return;
+	}
+	v->list = true;
+	v->list_i = v->focus == CVF_GROUP ? v->group : v->unit[line_of(v)];
+}
+
+void cv_list_cancel(struct calc_conv *v) { v->list = false; }
+
+void cv_left(struct calc_conv *v)
+{
+	if (!v->list) {
+		return;
+	}
+	v->list = false;
+	if (v->focus == CVF_GROUP) {
+		if (v->list_i != v->group) {
+			v->group = v->list_i;
+			v->unit[0] = 0;
+			v->unit[1] = cv_unit_count(v->group) > 1 ? 1 : 0;
+			recompute(v);
+		}
+	} else {
+		int l = line_of(v);
+
+		v->unit[l] = v->list_i;
+		v->src = l; /* the number you see stays, the other line follows the new unit */
+		recompute(v);
+	}
+}
+
+static void list_step(struct calc_conv *v, int dir)
+{
+	int n = cv_list_count(v);
+
+	for (int i = v->list_i + dir; i >= 0 && i < n; i += dir) {
+		if (!cv_list_blocked(v, i)) {
+			v->list_i = i; /* the unit the other line uses is skipped */
+			return;
+		}
+	}
+}
+
 void cv_up(struct calc_conv *v)
 {
-	if (v->focus > 0) {
+	if (v->list) {
+		list_step(v, -1);
+	} else if (v->focus > 0) {
 		focus_to(v, v->focus - 1);
 	}
 }
 
 void cv_down(struct calc_conv *v)
 {
-	if (v->focus + 1 < CVF_COUNT) {
+	if (v->list) {
+		list_step(v, 1);
+	} else if (v->focus + 1 < CVF_COUNT) {
 		focus_to(v, v->focus + 1);
 	}
 }
 
-static void step(struct calc_conv *v, int dir)
-{
-	if (v->focus == CVF_GROUP) {
-		int n = cv_group_count();
-
-		v->group = (v->group + n + dir) % n;
-		int u = cv_unit_count(v->group);
-
-		v->unit[0] = 0;
-		v->unit[1] = u > 1 ? 1 : 0;
-		recompute(v);
-	} else if (v->focus == CVF_UNIT0 || v->focus == CVF_UNIT1) {
-		int l = line_of(v), n = cv_unit_count(v->group);
-
-		v->unit[l] = (v->unit[l] + n + dir) % n;
-		v->src = l; /* the number you see stays, the other line follows the new unit */
-		recompute(v);
-	}
-}
-
-void cv_left(struct calc_conv *v) { step(v, -1); }
-void cv_right(struct calc_conv *v) { step(v, 1); }
-
 void cv_swap(struct calc_conv *v)
 {
+	if (v->list) {
+		return;
+	}
 	char t[CV_TXT];
 	uint8_t u = v->unit[0];
 	bool f = v->fresh[0];

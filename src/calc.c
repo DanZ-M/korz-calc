@@ -244,8 +244,18 @@ static bool conv_command(int cmd)
 	case CALC_CLEAR: cv_clear(&cv); break;
 	case CALC_NEG: cv_neg(&cv); break;
 	case CALC_CONV_SWAP: cv_swap(&cv); break;
-	case CALC_CONV_OPEN: cv_close(&cv); break;
-	case CALC_EXE: /* the number goes into the calculator line */
+	case CALC_CONV_OPEN: /* an open list is cancelled first, then the window closes */
+		if (cv.list) {
+			cv_list_cancel(&cv);
+		} else {
+			cv_close(&cv);
+		}
+		break;
+	case CALC_EXE: /* the number goes into the calculator line; in a list: take the entry */
+		if (cv.list) {
+			cv_left(&cv);
+			break;
+		}
 		l = cv_result_line(&cv);
 		if (strcmp(cv.txt[l], "ERR") != 0) {
 			cc_put_number(&core, cv.txt[l]);
@@ -253,6 +263,9 @@ static bool conv_command(int cmd)
 		cv_close(&cv);
 		break;
 	case CALC_SEND:
+		if (cv.list) {
+			break;
+		}
 		if (send_n == 0 && strcmp(cv.txt[cv_result_line(&cv)], "ERR") != 0) {
 			LOG_INF("calc: send %s", cv.txt[cv_result_line(&cv)]);
 			queue_text(cv.txt[cv_result_line(&cv)]);
@@ -551,6 +564,9 @@ void korz_calc_get_view(struct korz_calc_view *v)
 	v->conv_open = cv.open;
 	if (cv.open) {
 		v->conv_focus = cv.focus;
+		v->conv_list = cv.list;
+		v->conv_list_sel = cv.list_i;
+		v->conv_list_n = cv.list ? cv_list_count(&cv) : 0;
 		v->conv_group = cv.group;
 		v->conv_groups = cv_group_count();
 		copy(v->conv_group_name, sizeof(v->conv_group_name), cv_group_name(cv.group));
@@ -598,6 +614,23 @@ bool korz_calc_get_hist(int i, char *expr, size_t expr_size, char *value, size_t
 	if (i >= 0 && i < core.hn) {
 		cc_expand(core.hist[i].tok, core.hist[i].n, -1, expr, expr_size, NULL);
 		ok = cc_format(core.hist[i].value, value, value_size);
+	}
+	k_mutex_unlock(&lock);
+	return ok;
+}
+
+/* entry i of the open converter list (a group or a unit): its name, and whether the other line
+ * uses it (shown, but it cannot be picked) */
+bool korz_calc_get_conv_item(int i, char *name, size_t size, bool *blocked)
+{
+	bool ok = false;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	ensure_init();
+	if (cv.open && cv.list && i >= 0 && i < cv_list_count(&cv)) {
+		copy(name, size, cv_list_name(&cv, i));
+		*blocked = cv_list_blocked(&cv, i);
+		ok = true;
 	}
 	k_mutex_unlock(&lock);
 	return ok;
